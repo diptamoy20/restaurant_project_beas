@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   color: #0f172a;
   background-color: #f7f4ed;
@@ -12,6 +14,10 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+.dark {
+  color-scheme: dark;
+}
+
 html {
   scroll-behavior: smooth;
 }
@@ -19,6 +25,14 @@ html {
 body {
   margin: 0;
   min-width: 320px;
+  color: #0f172a;
+  background-color: #f7f4ed;
+  transition: color 0.15s, background-color 0.15s;
+}
+
+.dark body {
+  color: #e2e8f0;
+  background-color: #000000;
 }
 
 * {

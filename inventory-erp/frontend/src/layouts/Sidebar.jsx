@@ -27,7 +27,6 @@ export function Sidebar() {
     // { label: 'Units', path: '/units', roles: ['SUPER_ADMIN', 'INVENTORY_MANAGER'] },
     // { label: 'Brands', path: '/brands', roles: ['SUPER_ADMIN', 'INVENTORY_MANAGER'] },
     // { label: 'Taxes', path: '/taxes', roles: ['SUPER_ADMIN', 'INVENTORY_MANAGER'] },
-    { label: 'Recipes (BOM)', path: '/recipes', roles: ['SUPER_ADMIN', 'INVENTORY_MANAGER', 'STORE_MANAGER'] },
   ];
 
   const warehouseLinks = [

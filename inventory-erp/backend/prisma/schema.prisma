@@ -193,7 +193,6 @@ model Ingredient {
   kitchenRequestItems       KitchenRequestItem[]
   branchStoreRequestItems   BranchStoreRequestItem[]
   warehouseTransferItems    WarehouseTransferItem[]
-  recipeIngredients         RecipeIngredient[]
   wasteLogs                 WasteLog[]
   ledgerEntries             StockLedger[]
   returns                   MaterialReturn[]
@@ -483,38 +482,6 @@ model WarehouseTransferItem {
   ingredient   Ingredient         @relation(fields: [ingredientId], references: [id])
 
   @@map("warehouse_transfer_items")
-}
-
-model Recipe {
-  id            Int      @id @default(autoincrement())
-  restaurantId  Int      @map("restaurant_id")
-  categoryId    Int?     @map("category_id")
-  menuItemId    Int      @map("menu_item_id")
-  menuItemName  String   @map("menu_item_name")
-  yieldQuantity Float    @default(1) @map("yield_quantity")
-  isActive      Boolean  @default(true) @map("is_active")
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
-
-  ingredients RecipeIngredient[]
-
-  @@unique([restaurantId, menuItemId])
-  @@index([restaurantId])
-  @@map("recipes")
-}
-
-model RecipeIngredient {
-  id           Int        @id @default(autoincrement())
-  recipeId     Int        @map("recipe_id")
-  ingredientId Int        @map("ingredient_id")
-  quantity     Float
-  wastagePct   Float      @default(0) @map("wastage_pct")
-  unit         String
-
-  recipe     Recipe     @relation(fields: [recipeId], references: [id], onDelete: Cascade)
-  ingredient Ingredient @relation(fields: [ingredientId], references: [id])
-
-  @@map("recipe_ingredients")
 }
 
 model BranchStoreRequest {

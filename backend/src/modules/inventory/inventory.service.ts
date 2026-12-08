@@ -2,15 +2,20 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import {
   InventoryTransactionType,
   InventoryType,
+  PrepPlanStatus,
   RequisitionStatus,
   StockStatus,
   TransferStatus,
 } from '@prisma/client';
 
+import { CreateInventoryIngredientDto } from './dto/create-inventory-ingredient.dto';
 import { CreateInventoryItemDto } from './dto/create-inventory-item.dto';
 import { CreateKitchenTransferDto, TransferItemDto } from './dto/create-kitchen-transfer.dto';
+import { CreatePrepPlanDto, UpdatePrepPlanDto } from './dto/create-prep-plan.dto';
 import { CreateRecipeDto } from './dto/create-recipe.dto';
 import { CreateRequisitionDto } from './dto/create-requisition.dto';
+import { UpdatePrepPlanInventorySettingDto } from './dto/update-prep-plan-inventory-setting.dto';
+import { InventoryIntegrationService } from './inventory-integration.service';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
@@ -27,6 +32,14 @@ export class InventoryService {
     const first = await this.prisma.restaurant.findFirst({ select: { id: true } });
     if (!first) throw new NotFoundException('No active restaurant found');
     return first.id;
+  }
+
+  /**
+   * List all restaurant IDs (used by background jobs that scan every restaurant).
+   */
+  async listAllRestaurantIds(): Promise<number[]> {
+    const restaurants = await this.prisma.restaurant.findMany({ select: { id: true } });
+    return restaurants.map((r) => r.id);
   }
 
   /**
@@ -304,9 +317,15 @@ export class InventoryService {
 
   /**
    * List Recipes (Bill of Materials) for menu items
+   * The local restaurant_db `recipes` table is the single source of truth for recipes (BOM).
    */
   async listRecipes(restaurantIdParam?: number) {
     const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
+
+    const menuItems = await this.prisma.menuItem.findMany({
+      where: { restaurantId, isAvailable: true },
+      select: { id: true, name: true, price: true, imageUrl: true },
+    });
 
     const recipes = await this.prisma.recipe.findMany({
       where: { restaurantId, isActive: true },
@@ -319,12 +338,6 @@ export class InventoryService {
         },
       },
       orderBy: { menuItem: { name: 'asc' } },
-    });
-
-    // Also fetch menu items that don't have a recipe defined yet
-    const menuItems = await this.prisma.menuItem.findMany({
-      where: { restaurantId, isAvailable: true },
-      select: { id: true, name: true, price: true, imageUrl: true },
     });
 
     const configuredMap = new Map(recipes.map((r) => [r.menuItemId, r]));
@@ -354,7 +367,8 @@ export class InventoryService {
   }
 
   /**
-   * Create or Update Recipe for MenuItem
+   * Create or Update Recipe for MenuItem.
+   * The local restaurant_db `recipes` table is the single source of truth.
    */
   async createOrUpdateRecipe(restaurantIdParam: number | undefined, dto: CreateRecipeDto) {
     const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
@@ -384,6 +398,7 @@ export class InventoryService {
               })),
             },
           },
+          include: { ingredients: { include: { item: true } } },
         });
       } else {
         recipe = await tx.recipe.create({
@@ -400,10 +415,114 @@ export class InventoryService {
               })),
             },
           },
+          include: { ingredients: { include: { item: true } } },
         });
       }
 
       return recipe;
+    });
+  }
+
+  /**
+   * Local ingredient catalog used for recipe (BOM) configuration in the admin panel.
+   * The restaurant_db `inventory_items` table is the single source of truth.
+   */
+  private async getLocalIngredientCategories(restaurantId: number) {
+    const rows = await this.prisma.inventoryItem.findMany({
+      where: { restaurantId },
+      select: { category: true },
+      distinct: ['category'],
+      orderBy: { category: 'asc' },
+    });
+    return rows
+      .filter((r) => r.category && r.category.trim() !== '')
+      .map((r, idx) => ({ id: idx + 1, name: r.category }));
+  }
+
+  async listIngredientCatalog(restaurantIdParam?: number) {
+    const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
+    const categories = await this.getLocalIngredientCategories(restaurantId);
+    const categoryNameToId = new Map(categories.map((c) => [c.name, c.id]));
+    const items = await this.prisma.inventoryItem.findMany({
+      where: { restaurantId, isActive: true },
+      orderBy: { name: 'asc' },
+    });
+    return items.map((item) => ({
+      id: item.id,
+      itemId: item.id,
+      name: item.name,
+      sku: item.sku ?? '',
+      unit: item.unit,
+      category: item.category,
+      categoryId: categoryNameToId.get(item.category) ?? 0,
+      isActive: item.isActive,
+    }));
+  }
+
+  /**
+   * Local ingredient categories (used in the ingredient editor)
+   */
+  async listIngredientCategories(restaurantIdParam?: number) {
+    const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
+    return this.getLocalIngredientCategories(restaurantId);
+  }
+
+  /**
+   * Create an ingredient in the local restaurant inventory_items catalog
+   */
+  async createInventoryIngredient(
+    restaurantIdParam: number | undefined,
+    dto: CreateInventoryIngredientDto,
+  ) {
+    const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
+    const categories = await this.getLocalIngredientCategories(restaurantId);
+    const category = categories.find((c) => c.id === dto.categoryId);
+    return this.prisma.inventoryItem.create({
+      data: {
+        restaurantId,
+        name: dto.name,
+        sku: dto.sku,
+        category: category?.name ?? 'General',
+        unit: dto.unit,
+        isActive: dto.isActive ?? true,
+      },
+    });
+  }
+
+  async updateInventoryIngredient(
+    restaurantIdParam: number | undefined,
+    id: number,
+    dto: CreateInventoryIngredientDto,
+  ) {
+    const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
+    const existing = await this.prisma.inventoryItem.findUnique({ where: { id } });
+    if (!existing || existing.restaurantId !== restaurantId) {
+      throw new NotFoundException('Ingredient not found');
+    }
+    const categories = await this.getLocalIngredientCategories(restaurantId);
+    const category = categories.find((c) => c.id === dto.categoryId);
+    return this.prisma.inventoryItem.update({
+      where: { id },
+      data: {
+        name: dto.name,
+        sku: dto.sku,
+        category: category?.name ?? existing.category,
+        unit: dto.unit,
+        isActive: dto.isActive ?? true,
+      },
+    });
+  }
+
+  async deleteInventoryIngredient(restaurantIdParam: number | undefined, id: number) {
+    const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
+    const existing = await this.prisma.inventoryItem.findUnique({ where: { id } });
+    if (!existing || existing.restaurantId !== restaurantId) {
+      throw new NotFoundException('Ingredient not found');
+    }
+    // Soft delete so recipe_ingredients references remain intact.
+    return this.prisma.inventoryItem.update({
+      where: { id },
+      data: { isActive: false },
     });
   }
 
@@ -767,6 +886,118 @@ export class InventoryService {
   }
 
   /**
+   * Best-effort push of an order's BOM consumption into the ERP kitchen stock
+   * ledger. Quantities are computed from the local restaurant_db recipes (the
+   * source of truth) and each local ingredient is mapped to an ERP ingredient
+   * by name. Ingredients without an ERP match (or without an ERP connection)
+   * are skipped; failures never throw.
+   */
+  async syncOrderConsumptionToErp(orderId: number, integration?: InventoryIntegrationService) {
+    if (!integration) return;
+
+    try {
+      const order = await this.prisma.order.findUnique({
+        where: { id: orderId },
+        include: {
+          items: {
+            include: {
+              menuItem: {
+                include: {
+                  recipes: {
+                    where: { isActive: true },
+                    include: { ingredients: { include: { item: true } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+      if (!order || !(order.items ?? []).length) return;
+
+      const masterIngredients: any[] = await integration.getMasterIngredients();
+      const erpIngredientIdByName = new Map<string, number>();
+      for (const ing of masterIngredients ?? []) {
+        erpIngredientIdByName.set(
+          String(ing.name ?? '')
+            .trim()
+            .toLowerCase(),
+          ing.id,
+        );
+      }
+
+      const consumption = new Map<string, { name: string; unit: string; quantity: number }>();
+      for (const orderItem of order.items) {
+        const recipe = orderItem.menuItem.recipes[0];
+        if (!recipe) continue;
+        for (const ing of recipe.ingredients) {
+          const totalRequirement =
+            (ing.quantity * orderItem.quantity) / (recipe.yieldQuantity || 1);
+          const key = String(ing.item?.name ?? ing.itemId)
+            .trim()
+            .toLowerCase();
+          const entry = consumption.get(key) || {
+            name: String(ing.item?.name ?? ''),
+            unit: ing.unit,
+            quantity: 0,
+          };
+          entry.quantity += totalRequirement;
+          consumption.set(key, entry);
+        }
+      }
+
+      for (const [name, c] of consumption) {
+        if (erpIngredientIdByName.has(name)) continue;
+        try {
+          const sku = `AUTO-RMS-${String(c.name)
+            .toUpperCase()
+            .replace(/[^A-Z0-9]+/g, '-')
+            .slice(0, 24)}`;
+          const created = await integration.createIngredient({
+            sku,
+            name: c.name,
+            categoryId: 1,
+            unit: c.unit || 'KG',
+          });
+          if (created?.id) erpIngredientIdByName.set(name, created.id);
+        } catch (e: any) {
+          this.logger.warn(`Auto-create ERP ingredient "${c.name}" failed: ${e?.message ?? e}`);
+        }
+      }
+
+      const items = [...consumption.values()]
+        .map((c) => ({
+          ingredientId: erpIngredientIdByName.get(String(c.name).trim().toLowerCase()),
+          name: c.name,
+          unit: c.unit,
+          quantity: c.quantity,
+        }))
+        .filter(
+          (c) => c.ingredientId !== undefined && c.ingredientId !== null && c.quantity > 0,
+        ) as Array<{ ingredientId: number; name: string; unit: string; quantity: number }>;
+
+      if (!items.length) return;
+
+      const skipped = [...consumption.keys()].filter((name) => !erpIngredientIdByName.has(name));
+      if (skipped.length) {
+        this.logger.warn(
+          `ERP consumption skipped unmatched ingredient(s) for order #${order.orderNumber}: ${skipped.join(
+            ', ',
+          )}`,
+        );
+      }
+
+      await integration.consumeRecipe(
+        order.restaurantId,
+        String(order.id),
+        items.map((i) => ({ ingredientId: i.ingredientId, quantity: i.quantity, unit: i.unit })),
+      );
+    } catch (e) {
+      this.logger.warn(`ERP order-consumption sync failed for order #${orderId}: ${e}`);
+    }
+  }
+
+  /**
    * List Consumption History Logs
    */
   async listConsumptionHistory(restaurantIdParam?: number) {
@@ -1009,5 +1240,836 @@ export class InventoryService {
     }
 
     return { seeded: true, message: 'Sample inventory items and recipes seeded successfully.' };
+  }
+
+  /**
+   * List kitchen preparation plans for a restaurant
+   */
+  async listPrepPlans(restaurantId?: number) {
+    const effectiveRestaurantId = await this.getEffectiveRestaurantId(restaurantId);
+
+    return this.prisma.kitchenPrepPlan.findMany({
+      where: { restaurantId: effectiveRestaurantId },
+      include: {
+        items: {
+          include: {
+            menuItem: {
+              select: { id: true, name: true, price: true, imageUrl: true, foodType: true },
+            },
+          },
+          orderBy: { sortOrder: 'asc' },
+        },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+  }
+
+  /**
+   * Fetch a single preparation plan by id
+   */
+  async getPrepPlan(id: number) {
+    const plan = await this.prisma.kitchenPrepPlan.findUnique({
+      where: { id },
+      include: {
+        items: {
+          include: {
+            menuItem: {
+              select: { id: true, name: true, price: true, imageUrl: true, foodType: true },
+            },
+          },
+          orderBy: { sortOrder: 'asc' },
+        },
+      },
+    });
+
+    if (!plan) throw new NotFoundException('Preparation plan not found');
+    return plan;
+  }
+
+  /**
+   * Validate that menu item IDs exist within a restaurant
+   */
+  private async assertMenuItemsBelongToRestaurant(
+    restaurantId: number,
+    items: { menuItemId: number }[],
+  ) {
+    const ids = [...new Set(items.map((i) => i.menuItemId))];
+    const count = await this.prisma.menuItem.count({
+      where: { id: { in: ids }, restaurantId },
+    });
+    if (count !== ids.length) {
+      throw new BadRequestException('One or more menu items do not belong to this restaurant');
+    }
+  }
+
+  /**
+   * Create a kitchen preparation plan
+   */
+  async createPrepPlan(
+    restaurantIdParam: number | undefined,
+    userId: number,
+    dto: CreatePrepPlanDto,
+    integration?: InventoryIntegrationService,
+  ) {
+    const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
+
+    if (!dto.items || dto.items.length === 0) {
+      throw new BadRequestException('At least one menu item is required');
+    }
+    await this.assertMenuItemsBelongToRestaurant(restaurantId, dto.items);
+
+    const startDate = new Date(dto.startDate);
+    startDate.setHours(0, 0, 0, 0);
+    let endDate = dto.endDate ? new Date(dto.endDate) : new Date(startDate);
+    endDate.setHours(0, 0, 0, 0);
+    if (endDate < startDate) endDate = startDate;
+
+    const totalDays = Math.floor((endDate.getTime() - startDate.getTime()) / 86400000) + 1;
+
+    const plan = await this.prisma.kitchenPrepPlan.create({
+      data: {
+        restaurantId,
+        name: dto.name,
+        notes: dto.notes,
+        status: dto.status ?? 'DRAFT',
+        startDate,
+        endDate,
+        repeatDaily: dto.repeatDaily ?? true,
+        totalDays,
+        createdByUserId: userId,
+        items: {
+          create: dto.items.map((item, index) => ({
+            menuItemId: item.menuItemId,
+            plannedQuantity: item.plannedQuantity ?? 1,
+            sortOrder: index,
+          })),
+        },
+      },
+      include: {
+        items: {
+          include: {
+            menuItem: {
+              select: { id: true, name: true, price: true, imageUrl: true, foodType: true },
+            },
+          },
+          orderBy: { sortOrder: 'asc' },
+        },
+      },
+    });
+
+    if ((dto.status ?? 'DRAFT') === PrepPlanStatus.ACTIVE) {
+      await this.autoCreateKitchenRequestForPlan(plan.restaurantId, userId, plan, integration);
+    }
+
+    return plan;
+  }
+
+  /**
+   * Update an existing kitchen preparation plan
+   */
+  async updatePrepPlan(
+    id: number,
+    userId: number,
+    dto: UpdatePrepPlanDto,
+    integration?: InventoryIntegrationService,
+  ) {
+    const existing = await this.prisma.kitchenPrepPlan.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Preparation plan not found');
+
+    const wasActive = existing.status === PrepPlanStatus.ACTIVE;
+
+    const data: any = { updatedByUserId: userId };
+    if (dto.name !== undefined) data.name = dto.name;
+    if (dto.notes !== undefined) data.notes = dto.notes;
+    if (dto.status !== undefined) data.status = dto.status;
+    if (dto.repeatDaily !== undefined) data.repeatDaily = dto.repeatDaily;
+
+    const startDate = dto.startDate ? new Date(dto.startDate) : existing.startDate;
+    startDate.setHours(0, 0, 0, 0);
+    const endDate = dto.endDate ? new Date(dto.endDate) : existing.endDate;
+    endDate.setHours(0, 0, 0, 0);
+
+    if (startDate !== existing.startDate) data.startDate = startDate;
+    if (endDate !== existing.endDate) data.endDate = endDate;
+    data.totalDays = Math.floor((endDate.getTime() - startDate.getTime()) / 86400000) + 1;
+
+    if (dto.items !== undefined) {
+      if (dto.items.length === 0) {
+        throw new BadRequestException('At least one menu item is required');
+      }
+      await this.assertMenuItemsBelongToRestaurant(existing.restaurantId, dto.items);
+      data.items = {
+        deleteMany: {},
+        create: dto.items.map((item, index) => ({
+          menuItemId: item.menuItemId,
+          plannedQuantity: item.plannedQuantity ?? 1,
+          sortOrder: index,
+        })),
+      };
+    }
+
+    const updated = await this.prisma.kitchenPrepPlan.update({
+      where: { id },
+      data,
+      include: {
+        items: {
+          include: {
+            menuItem: {
+              select: { id: true, name: true, price: true, imageUrl: true, foodType: true },
+            },
+          },
+          orderBy: { sortOrder: 'asc' },
+        },
+      },
+    });
+
+    if (!wasActive && updated.status === PrepPlanStatus.ACTIVE) {
+      await this.autoCreateKitchenRequestForPlan(
+        updated.restaurantId,
+        userId,
+        updated,
+        integration,
+      );
+    }
+
+    return updated;
+  }
+
+  /**
+   * Update plan status (DRAFT / ACTIVE / COMPLETED / CANCELLED)
+   */
+  async updatePrepPlanStatus(
+    id: number,
+    status: PrepPlanStatus,
+    userId: number,
+    integration?: InventoryIntegrationService,
+  ) {
+    const existing = await this.prisma.kitchenPrepPlan.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Preparation plan not found');
+
+    const updated = await this.prisma.kitchenPrepPlan.update({
+      where: { id },
+      data: { status, updatedByUserId: userId },
+      include: { items: true },
+    });
+
+    if (status === PrepPlanStatus.ACTIVE && existing.status !== PrepPlanStatus.ACTIVE) {
+      await this.autoCreateKitchenRequestForPlan(
+        updated.restaurantId,
+        userId,
+        updated,
+        integration,
+      );
+    }
+
+    return updated;
+  }
+
+  /**
+   * Delete a kitchen preparation plan
+   */
+  async deletePrepPlan(id: number) {
+    const existing = await this.prisma.kitchenPrepPlan.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Preparation plan not found');
+
+    await this.prisma.kitchenPrepPlan.delete({ where: { id } });
+    return { deleted: true, id };
+  }
+
+  /**
+   * Get the daily auto-requisition setting for a restaurant.
+   */
+  async getPrepPlanInventorySetting(restaurantIdParam?: number) {
+    const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
+    const setting = await this.prisma.prepPlanInventorySetting.findUnique({
+      where: { restaurantId },
+    });
+    return (
+      setting ?? {
+        restaurantId,
+        enabled: false,
+        checkTime: '08:00',
+        lastRunDate: null,
+        lastRunSummary: null,
+      }
+    );
+  }
+
+  /**
+   * Create or update the daily auto-requisition setting for a restaurant.
+   */
+  async updatePrepPlanInventorySetting(
+    restaurantIdParam: number | undefined,
+    dto: UpdatePrepPlanInventorySettingDto,
+  ) {
+    const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
+
+    const data: { enabled?: boolean; checkTime?: string } = {};
+    if (dto.enabled !== undefined) data.enabled = dto.enabled;
+    if (dto.checkTime !== undefined) data.checkTime = dto.checkTime;
+
+    return this.prisma.prepPlanInventorySetting.upsert({
+      where: { restaurantId },
+      create: {
+        restaurantId,
+        enabled: dto.enabled ?? false,
+        checkTime: dto.checkTime ?? '08:00',
+      },
+      update: data,
+    });
+  }
+
+  /**
+   * List enabled auto-requisition settings (used by the daily scheduler).
+   */
+  async listEnabledPrepPlanInventorySettings() {
+    return this.prisma.prepPlanInventorySetting.findMany({ where: { enabled: true } });
+  }
+
+  /**
+   * Run the daily kitchen shortfall check for a restaurant:
+   *  - Collects all ACTIVE prep plans covering today
+   *  - Computes the exact per-day ingredient requirement (from ERP recipes)
+   *  - Compares against current kitchen inventory
+   *  - Creates an auto store request (restaurant → central warehouse) for the shortfall
+   */
+  async runPrepPlanRequisitionCheck(
+    restaurantIdParam: number | undefined,
+    integration?: InventoryIntegrationService,
+    options: { manual?: boolean } = {},
+  ) {
+    const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
+    const now = new Date();
+    const todayStart = new Date(now);
+    todayStart.setHours(0, 0, 0, 0);
+    const todayEnd = new Date(todayStart);
+    todayEnd.setHours(23, 59, 59, 999);
+    const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate(),
+    ).padStart(2, '0')}`;
+
+    const plans = await this.prisma.kitchenPrepPlan.findMany({
+      where: {
+        restaurantId,
+        status: PrepPlanStatus.ACTIVE,
+        startDate: { lte: todayEnd },
+        endDate: { gte: todayStart },
+      },
+      include: { items: true },
+      orderBy: { startDate: 'asc' },
+    });
+
+    const summary: any = {
+      restaurantId,
+      date: dateKey,
+      manual: options.manual ?? false,
+      activePlans: plans.length,
+      itemsChecked: 0,
+      shortfalls: [],
+      requestNumber: null,
+      message: '',
+    };
+
+    if (plans.length === 0) {
+      summary.message = 'No active prep plans cover today; nothing to check.';
+      await this.recordPrepPlanInventoryRun(restaurantId, summary);
+      return summary;
+    }
+
+    const quantityByMenuItem = plans.reduce<Map<number, number>>((map, plan) => {
+      for (const item of plan.items) {
+        map.set(item.menuItemId, (map.get(item.menuItemId) ?? 0) + (item.plannedQuantity ?? 1));
+      }
+      return map;
+    }, new Map());
+
+    const items = [...quantityByMenuItem.entries()].map(([menuItemId, plannedQuantity]) => ({
+      menuItemId,
+      plannedQuantity,
+    }));
+
+    const availability = await this.checkPrepPlanAvailability(restaurantId, items, integration, 1);
+
+    const shortfalls = (availability.ingredients ?? [])
+      .map((ing: any) => {
+        const needed = Math.round(Number(ing.neededForPlan ?? 0) * 100) / 100;
+        const available = Math.round(Number(ing.kitchenStock ?? 0) * 100) / 100;
+        const shortfall = Math.round(Number(ing.deficit ?? 0) * 100) / 100;
+        return {
+          erpIngredientId: ing.erpIngredientId,
+          ingredientId: ing.itemId,
+          name: ing.name,
+          unit: ing.unit,
+          needed,
+          available,
+          shortfall,
+        };
+      })
+      .filter((s: any) => s.shortfall > 0);
+
+    summary.itemsChecked = (availability.ingredients ?? []).length;
+    summary.shortfalls = shortfalls;
+
+    if (shortfalls.length > 0 && integration) {
+      const unmapped = shortfalls.filter((s: any) => !s.erpIngredientId);
+      if (unmapped.length > 0) {
+        this.logger.warn(
+          `Skipping ${unmapped.length} shortfall ingredient(s) with no ERP master match: ${unmapped
+            .map((s: any) => s.name)
+            .join(', ')}`,
+        );
+      }
+      const erpItems = shortfalls
+        .filter((s: any) => s.erpIngredientId)
+        .map((s: any) => ({ ingredientId: s.erpIngredientId, quantity: s.shortfall }));
+      if (erpItems.length > 0) {
+        const created = await integration.createKitchenRequest(
+          restaurantId,
+          integration.serviceAccountUserId,
+          {
+            notes: `Auto-generated daily replenishment check ${dateKey}: kitchen shortfall for active preparation plans.`,
+            requestSource: 'AUTO',
+            items: erpItems,
+          },
+        );
+        summary.requestNumber = created?.requestNumber ?? null;
+        summary.message = `Auto kitchen request ${summary.requestNumber} created for ${erpItems.length} short ingredient(s).`;
+      } else {
+        summary.message = `${unmapped.length} ingredient(s) below today's requirement, but none could be mapped to the Warehouse ERP catalog.`;
+      }
+    } else if (shortfalls.length > 0) {
+      summary.message = `${shortfalls.length} ingredient(s) below today's requirement, but no Warehouse ERP connection to raise the request.`;
+    } else {
+      summary.message = "Kitchen stock covers today's full requirement; no shortfall.";
+    }
+
+    await this.recordPrepPlanInventoryRun(restaurantId, summary);
+    return summary;
+  }
+
+  private async recordPrepPlanInventoryRun(restaurantId: number, summary: any) {
+    try {
+      const { activePlans, itemsChecked, shortfalls, requestNumber, message } = summary;
+      await this.prisma.prepPlanInventorySetting.upsert({
+        where: { restaurantId },
+        create: {
+          restaurantId,
+          enabled: false,
+          checkTime: '08:00',
+          lastRunDate: new Date(),
+          lastRunSummary: JSON.stringify({
+            activePlans,
+            itemsChecked,
+            shortfallCount: shortfalls.length,
+            requestNumber,
+            message,
+          }),
+        },
+        update: {
+          lastRunDate: new Date(),
+          lastRunSummary: JSON.stringify({
+            activePlans,
+            itemsChecked,
+            shortfallCount: shortfalls.length,
+            requestNumber,
+            message,
+          }),
+        },
+      });
+    } catch (error: any) {
+      this.logger.warn(
+        `Failed to record auto-requisition run for restaurant ${restaurantId}: ${error?.message}`,
+      );
+    }
+  }
+
+  /**
+   * When a prep plan becomes ACTIVE, auto-generate a Kitchen Request in the ERP
+   * for the total ingredient quantities the plan will consume (per plan day).
+   * Failures are logged but never block plan activation.
+   */
+  private async autoCreateKitchenRequestForPlan(
+    restaurantId: number,
+    userId: number,
+    plan: {
+      id: number;
+      name: string;
+      totalDays: number;
+      items: { menuItemId: number; plannedQuantity: number }[];
+    },
+    integration?: InventoryIntegrationService,
+  ) {
+    if (!integration) return;
+
+    try {
+      const availability = await this.checkPrepPlanAvailability(
+        restaurantId,
+        plan.items.map((i) => ({
+          menuItemId: i.menuItemId,
+          plannedQuantity: i.plannedQuantity ?? 1,
+        })),
+        integration,
+        plan.totalDays,
+      );
+
+      const items = (availability.ingredients ?? [])
+        .filter((ing: any) => ing.itemId != null && (ing.neededForPlan ?? 0) > 0)
+        .map((ing: any) => ({
+          ingredientId: ing.itemId,
+          quantity: Math.round(Number(ing.neededForPlan) * 100) / 100,
+        }));
+
+      if (items.length === 0) {
+        this.logger.warn(
+          `No mappable recipe (BOM) ingredients for prep plan #${plan.id}; skipping auto kitchen request`,
+        );
+        return;
+      }
+
+      await integration.createKitchenRequest(restaurantId, userId, {
+        notes: `Auto-generated from preparation plan "${plan.name}" (${plan.totalDays} day${
+          plan.totalDays > 1 ? 's' : ''
+        }).`,
+        requestSource: 'AUTO',
+        items,
+      });
+
+      this.logger.log(
+        `Auto kitchen request created for prep plan #${plan.id} (${items.length} ingredients)`,
+      );
+    } catch (error: any) {
+      this.logger.warn(
+        `Failed to auto-create kitchen request for prep plan #${plan.id}: ${
+          error?.message || error
+        }`,
+      );
+    }
+  }
+
+  /**
+   * Check ingredient availability for a set of planned menu items.
+   * Recipes come exclusively from the local restaurant_db `recipes` table;
+   * stock levels prefer the ERP kitchen inventory (matched by ingredient
+   * name) and fall back to the local RMS kitchen inventory when absent.
+   */
+  async checkPrepPlanAvailability(
+    restaurantIdParam: number | undefined,
+    items: { menuItemId: number; plannedQuantity: number }[],
+    integration?: InventoryIntegrationService,
+    days = 1,
+  ) {
+    const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
+    const planDays = Math.max(1, Number(days) || 1);
+
+    const localStockByItemId = new Map<number, { qty: number; unit?: string }>();
+    const localStock = await this.prisma.kitchenInventory.findMany({
+      where: { restaurantId },
+    });
+    for (const k of localStock) {
+      localStockByItemId.set(k.itemId, { qty: k.availableQuantity ?? 0 });
+    }
+
+    const stockByName = new Map<string, { qty: number; unit?: string }>();
+    const erpIngredientIdByName = new Map<string, number>();
+    if (integration) {
+      try {
+        const erpKitchen = await integration.getKitchenInventory(restaurantId);
+        for (const k of erpKitchen ?? []) {
+          const name = String(k.ingredient?.name ?? '')
+            .trim()
+            .toLowerCase();
+          if (name) stockByName.set(name, { qty: k.availableQuantity ?? 0 });
+        }
+      } catch (e) {
+        this.logger.warn(`ERP kitchen stock fetch failed for availability: ${e}`);
+      }
+      try {
+        const master = await integration.getMasterIngredients();
+        for (const ing of master ?? []) {
+          erpIngredientIdByName.set(
+            String(ing.name ?? '')
+              .trim()
+              .toLowerCase(),
+            ing.id,
+          );
+        }
+      } catch (e) {
+        this.logger.warn(`ERP master ingredient fetch failed for availability: ${e}`);
+      }
+    }
+
+    const stockFor = (itemId: number, name: string) => {
+      const byName = stockByName.get(String(name).trim().toLowerCase());
+      if (byName !== undefined) return byName.qty ?? 0;
+      return localStockByItemId.get(itemId)?.qty ?? 0;
+    };
+
+    const ingredientAggregate = new Map<
+      string,
+      {
+        name: string;
+        needed: number;
+        unit: string;
+        itemId: number;
+        current: number | null;
+        erpIngredientId?: number;
+      }
+    >();
+    const aggKey = (itemId: number, name: string) =>
+      `${itemId}|${String(name).trim().toLowerCase()}`;
+
+    const results: any[] = [];
+    let totalAvailable = 0;
+    let totalShort = 0;
+    let totalNoRecipe = 0;
+
+    for (const planned of items) {
+      const menuItem = await this.prisma.menuItem.findUnique({
+        where: { id: planned.menuItemId },
+        select: { id: true, name: true, price: true, foodType: true },
+      });
+
+      if (!menuItem) continue;
+      const quantity = planned.plannedQuantity ?? 1;
+
+      const recipe = await this.prisma.recipe.findFirst({
+        where: { restaurantId, menuItemId: menuItem.id, isActive: true },
+        include: { ingredients: { include: { item: true } } },
+      });
+
+      if (!recipe) {
+        totalNoRecipe += 1;
+        results.push({
+          menuItemId: menuItem.id,
+          menuItemName: menuItem.name,
+          price: menuItem.price,
+          foodType: menuItem.foodType,
+          plannedQuantity: quantity,
+          hasRecipe: false,
+          available: false,
+          status: 'NO_RECIPE',
+          message: 'No recipe (BOM) mapped for this menu item. Configure it in Recipes (BOM).',
+          ingredientChecks: [],
+        });
+        continue;
+      }
+
+      let available = true;
+      const checks: any[] = [];
+      for (const ing of recipe.ingredients) {
+        const needed = ing.quantity * quantity * planDays;
+        const current = stockFor(ing.itemId, ing.item.name);
+        const ok = current >= needed;
+        if (!ok) available = false;
+
+        checks.push({
+          ingredientId: ing.itemId,
+          name: ing.item.name,
+          unit: ing.unit,
+          perPortion: ing.quantity,
+          needed,
+          available: current,
+          status: ok,
+        });
+
+        const key = aggKey(ing.itemId, ing.item.name);
+        const agg = ingredientAggregate.get(key) || {
+          name: ing.item.name,
+          unit: ing.unit,
+          needed: 0,
+          itemId: ing.itemId,
+          current: null,
+        };
+        agg.needed += needed;
+        if (agg.current === null) agg.current = current;
+        if (agg.erpIngredientId === undefined) {
+          agg.erpIngredientId = erpIngredientIdByName.get(
+            String(ing.item.name).trim().toLowerCase(),
+          );
+        }
+        ingredientAggregate.set(key, agg);
+      }
+
+      if (available) totalAvailable += 1;
+      else totalShort += 1;
+
+      results.push({
+        menuItemId: menuItem.id,
+        menuItemName: menuItem.name,
+        price: menuItem.price,
+        foodType: menuItem.foodType,
+        plannedQuantity: quantity,
+        hasRecipe: true,
+        available,
+        status: available ? 'AVAILABLE' : 'INSUFFICIENT',
+        ingredientChecks: checks,
+      });
+    }
+
+    if (integration) {
+      for (const agg of ingredientAggregate.values()) {
+        if (agg.erpIngredientId !== undefined) continue;
+        try {
+          const sku = `AUTO-RMS-${String(agg.name)
+            .toUpperCase()
+            .replace(/[^A-Z0-9]+/g, '-')
+            .slice(0, 24)}`;
+          const created = await integration.createIngredient({
+            sku,
+            name: agg.name,
+            categoryId: 1,
+            unit: agg.unit || 'KG',
+          });
+          if (created?.id) {
+            agg.erpIngredientId = created.id;
+            erpIngredientIdByName.set(String(agg.name).trim().toLowerCase(), created.id);
+          }
+        } catch (e: any) {
+          this.logger.warn(`Auto-create ERP ingredient "${agg.name}" failed: ${e?.message ?? e}`);
+        }
+      }
+    }
+
+    const ingredients = [...ingredientAggregate.values()].map((agg) => ({
+      itemId: agg.itemId,
+      name: agg.name,
+      unit: agg.unit,
+      erpIngredientId: agg.erpIngredientId,
+      perDay: Math.round((agg.needed / planDays) * 100) / 100,
+      neededForPlan: Math.round(agg.needed * 100) / 100,
+      kitchenStock: Math.round((agg.current ?? 0) * 100) / 100,
+      status: (agg.current ?? 0) >= agg.needed,
+      deficit: Math.max(0, Math.round((agg.needed - (agg.current ?? 0)) * 100) / 100),
+    }));
+
+    return {
+      restaurantId,
+      days: planDays,
+      summary: {
+        itemsChecked: results.length,
+        available: totalAvailable,
+        insufficient: totalShort,
+        noRecipe: totalNoRecipe,
+      },
+      items: results,
+      ingredients,
+    };
+  }
+
+  /**
+   * Mirror ERP kitchen data into the local restaurant_db tables so the
+   * local store stays consistent with the ERP (single source of truth).
+   * Copies kitchen stock (kitchen_inventories) and kitchen transfers
+   * (kitchen_transfers + kitchen_transfer_items). ERP ingredients are
+   * resolved to local inventory items by name (case-insensitive trim).
+   */
+  async mirrorKitchenFromErp(
+    restaurantIdParam: number | undefined,
+    integration?: InventoryIntegrationService,
+  ) {
+    const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
+
+    const localItems = await this.prisma.inventoryItem.findMany({
+      where: { restaurantId },
+    });
+    const itemIdByName = new Map<string, number>();
+    for (const item of localItems) {
+      itemIdByName.set(String(item.name).trim().toLowerCase(), item.id);
+    }
+
+    const resolveItemId = (ingredient?: { name?: string } | null): number | undefined => {
+      if (!ingredient?.name) return undefined;
+      return itemIdByName.get(String(ingredient.name).trim().toLowerCase());
+    };
+
+    const summary: {
+      restaurantId: number;
+      kitchenStockSynced: number;
+      transfersSynced: number;
+      transferItemsSynced: number;
+      skipped: string[];
+    } = {
+      restaurantId,
+      kitchenStockSynced: 0,
+      transfersSynced: 0,
+      transferItemsSynced: 0,
+      skipped: [],
+    };
+
+    if (!integration) {
+      summary.skipped.push('ERP integration unavailable');
+      return summary;
+    }
+
+    // 1. Kitchen stock snapshot
+    const erpKitchen: any[] = (await integration.getKitchenInventory(restaurantId)) ?? [];
+    for (const stock of erpKitchen) {
+      const itemId = resolveItemId(stock.ingredient);
+      if (!itemId) {
+        summary.skipped.push(`stock:${stock.ingredient?.name ?? stock.ingredientId}`);
+        continue;
+      }
+      await this.prisma.kitchenInventory.upsert({
+        where: { itemId },
+        create: {
+          restaurantId,
+          itemId,
+          availableQuantity: stock.availableQuantity ?? 0,
+          minimumStock: stock.minimumStock ?? 0,
+          status: (stock.status ?? StockStatus.HEALTHY) as StockStatus,
+        },
+        update: {
+          availableQuantity: stock.availableQuantity ?? 0,
+          minimumStock: stock.minimumStock ?? 0,
+          status: (stock.status ?? StockStatus.HEALTHY) as StockStatus,
+        },
+      });
+      summary.kitchenStockSynced++;
+    }
+
+    // 2. Kitchen transfers + items
+    const erpTransfers: any[] = (await integration.getKitchenTransfers(restaurantId)) ?? [];
+    for (const t of erpTransfers) {
+      const mappedItems = (t.items ?? [])
+        .map((ti: any) => {
+          const itemId = resolveItemId(ti.ingredient);
+          return itemId ? { itemId, quantity: ti.quantity ?? 0 } : null;
+        })
+        .filter((m: any) => m !== null);
+
+      const transfer = await this.prisma.kitchenTransfer.upsert({
+        where: { transferNumber: t.transferNumber },
+        create: {
+          transferNumber: t.transferNumber,
+          restaurantId,
+          status: (t.status ?? TransferStatus.PENDING) as TransferStatus,
+          notes: t.notes ?? null,
+          createdAt: t.createdAt ? new Date(t.createdAt) : new Date(),
+          updatedAt: t.updatedAt ? new Date(t.updatedAt) : new Date(),
+        },
+        update: {
+          status: (t.status ?? TransferStatus.PENDING) as TransferStatus,
+          notes: t.notes ?? null,
+          updatedAt: t.updatedAt ? new Date(t.updatedAt) : new Date(),
+        },
+      });
+
+      await this.prisma.kitchenTransferItem.deleteMany({
+        where: { transferId: transfer.id },
+      });
+      if (mappedItems.length) {
+        await this.prisma.kitchenTransferItem.createMany({
+          data: mappedItems.map((m: { itemId: number; quantity: number }) => ({
+            transferId: transfer.id,
+            itemId: m.itemId,
+            quantity: m.quantity,
+          })),
+        });
+      }
+      summary.transfersSynced++;
+      summary.transferItemsSynced += mappedItems.length;
+    }
+
+    return summary;
   }
 }

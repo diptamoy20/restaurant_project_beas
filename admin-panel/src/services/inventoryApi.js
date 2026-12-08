@@ -62,12 +62,52 @@ export const inventoryApi = createApi({
     }),
 
     createOrUpdateRecipe: builder.mutation({
-      query: (body) => ({
-        url: '/inventory/recipes',
+      query: ({ restaurantId, ...body }) => ({
+        url: `/inventory/recipes${restaurantId ? `?restaurantId=${restaurantId}` : ''}`,
         method: 'POST',
         body,
       }),
       invalidatesTags: ['Recipes', 'InventoryDashboard'],
+    }),
+
+    getIngredientCatalog: builder.query({
+      query: (restaurantId) =>
+        restaurantId ? `/inventory/ingredients?restaurantId=${restaurantId}` : '/inventory/ingredients',
+      providesTags: ['Ingredients'],
+    }),
+
+    getIngredientCategories: builder.query({
+      query: (restaurantId) =>
+        restaurantId
+          ? `/inventory/ingredients/categories?restaurantId=${restaurantId}`
+          : '/inventory/ingredients/categories',
+      providesTags: ['IngredientCategories'],
+    }),
+
+    createIngredient: builder.mutation({
+      query: ({ restaurantId, ...body }) => ({
+        url: `/inventory/ingredients${restaurantId ? `?restaurantId=${restaurantId}` : ''}`,
+        method: 'POST',
+        body,
+      }),
+      invalidatesTags: ['Ingredients', 'IngredientCategories'],
+    }),
+
+    updateIngredient: builder.mutation({
+      query: ({ id, restaurantId, ...body }) => ({
+        url: `/inventory/ingredients/${id}${restaurantId ? `?restaurantId=${restaurantId}` : ''}`,
+        method: 'PUT',
+        body,
+      }),
+      invalidatesTags: ['Ingredients', 'IngredientCategories'],
+    }),
+
+    deleteIngredient: builder.mutation({
+      query: ({ id, restaurantId }) => ({
+        url: `/inventory/ingredients/${id}${restaurantId ? `?restaurantId=${restaurantId}` : ''}`,
+        method: 'DELETE',
+      }),
+      invalidatesTags: ['Ingredients', 'IngredientCategories'],
     }),
 
     getKitchenTransfers: builder.query({
@@ -156,6 +196,11 @@ export const {
   useCreateInventoryItemMutation,
   useGetRecipesQuery,
   useCreateOrUpdateRecipeMutation,
+  useGetIngredientCatalogQuery,
+  useGetIngredientCategoriesQuery,
+  useCreateIngredientMutation,
+  useUpdateIngredientMutation,
+  useDeleteIngredientMutation,
   useGetKitchenTransfersQuery,
   useCreateKitchenTransferMutation,
   useApproveKitchenTransferMutation,

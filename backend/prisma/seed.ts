@@ -478,6 +478,10 @@ async function main(): Promise<void> {
   const posStaffRole = await ensureRole('pos_staff');
 
   const downtownBranch =
+    (await prisma.restaurant.findUnique({
+      where: { slug: slugifyRestaurantName('Downtown Spice Hub') },
+      include: { categories: true, tables: true },
+    })) ??
     (await prisma.restaurant.findFirst({
       where: { name: 'Downtown Spice Hub' },
       include: { categories: true, tables: true },

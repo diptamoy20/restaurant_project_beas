@@ -24,7 +24,7 @@ export function AdminLayout() {
   }, [currentUserId, data, dispatch]);
 
   return (
-    <div className="min-h-screen bg-[#f7f4ed] text-slate-900">
+    <div className="min-h-screen bg-[#f7f4ed] text-slate-900 dark:bg-black dark:text-slate-200">
       <div className="relative lg:grid lg:min-h-screen lg:grid-cols-[18rem_1fr]">
         <Sidebar />
         <div className="min-w-0">

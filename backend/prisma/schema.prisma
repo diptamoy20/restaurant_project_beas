@@ -151,6 +151,8 @@ model Restaurant {
   restaurantRequisitions RestaurantRequisition[]
   inventoryLedgers       InventoryTransactionLedger[]
   kitchenConsumptionLogs KitchenConsumptionLog[]
+  kitchenPrepPlans       KitchenPrepPlan[]
+  prepPlanInventorySetting PrepPlanInventorySetting?
 
   @@map("restaurants")
 }
@@ -250,6 +252,7 @@ model MenuItem {
   favorites           FavoriteMenuItem[]
   cartItems           CartItem[]
   recipes             Recipe[]
+  prepPlanItems       KitchenPrepPlanItem[]
 
   @@map("menu_items")
 }
@@ -864,4 +867,64 @@ model KitchenConsumptionLog {
   @@index([restaurantId, timestamp])
   @@index([orderId])
   @@map("kitchen_consumption_logs")
+}
+
+enum PrepPlanStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+model KitchenPrepPlan {
+  id                  Int            @id @default(autoincrement())
+  restaurantId        Int            @map("restaurant_id")
+  name                String
+  notes               String?
+  status              PrepPlanStatus @default(DRAFT)
+  startDate           DateTime       @map("start_date")
+  endDate             DateTime       @map("end_date")
+  repeatDaily         Boolean        @default(true) @map("repeat_daily")
+  totalDays           Int            @default(1) @map("total_days")
+  createdByUserId     Int?           @map("created_by_user_id")
+  updatedByUserId     Int?           @map("updated_by_user_id")
+  createdAt           DateTime       @default(now()) @map("created_at")
+  updatedAt           DateTime       @updatedAt @map("updated_at")
+  restaurant          Restaurant     @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  items KitchenPrepPlanItem[]
+
+  @@index([restaurantId, status])
+  @@index([restaurantId, startDate, endDate])
+  @@map("kitchen_prep_plans")
+}
+
+model KitchenPrepPlanItem {
+  id             Int            @id @default(autoincrement())
+  planId         Int            @map("plan_id")
+  menuItemId     Int            @map("menu_item_id")
+  plannedQuantity Int           @default(1) @map("planned_quantity")
+  sortOrder      Int            @default(0) @map("sort_order")
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+  plan           KitchenPrepPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  menuItem       MenuItem        @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+
+  @@index([planId])
+  @@index([menuItemId])
+  @@map("kitchen_prep_plan_items")
+}
+
+model PrepPlanInventorySetting {
+  id              Int       @id @default(autoincrement())
+  restaurantId    Int       @unique @map("restaurant_id")
+  enabled         Boolean   @default(false)
+  checkTime       String    @default("08:00") @map("check_time")
+  lastRunDate     DateTime? @map("last_run_date")
+  lastRunSummary  String?   @map("last_run_summary")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  restaurant      Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  @@map("prep_plan_inventory_settings")
 }

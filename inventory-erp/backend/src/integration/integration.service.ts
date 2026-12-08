@@ -263,6 +263,7 @@ export class IntegrationService {
     restaurantId: number;
     requestedById: number;
     notes?: string;
+    requestSource?: 'AUTO' | 'MANUAL';
     items: Array<{ ingredientId: number; quantity: number }>;
   }) {
     const requestNumber = `KR-${Date.now().toString().slice(-6)}`;
@@ -272,6 +273,7 @@ export class IntegrationService {
         requestNumber,
         restaurantId: dto.restaurantId,
         status: KitchenRequestStatus.PENDING,
+        requestSource: dto.requestSource ?? RequestSource.MANUAL,
         requestedById: dto.requestedById,
         notes: dto.notes || null,
         items: {
@@ -366,54 +368,21 @@ export class IntegrationService {
     });
   }
 
-  async checkAvailability(restaurantId: number, menuItemId: number, quantity: number) {
-    const recipe = await this.prisma.recipe.findUnique({
-      where: { restaurantId_menuItemId: { restaurantId, menuItemId } },
-      include: { ingredients: { include: { ingredient: true } } },
-    });
-
-    if (!recipe || !recipe.isActive) {
-      // If no recipe is defined, we assume it does not require inventory tracking
-      return { available: true, message: 'No inventory recipe mapped' };
-    }
-
-    const checks = [];
-    let isAvailable = true;
-
-    for (const item of recipe.ingredients) {
-      const needed = item.quantity * quantity * (1 + (item.wastagePct || 0) / 100);
-
-      const kitchenStock = await this.prisma.kitchenInventory.findUnique({
-        where: {
-          restaurantId_ingredientId: {
-            restaurantId,
-            ingredientId: item.ingredientId,
-          },
-        },
-      });
-
-      const current = kitchenStock?.availableQuantity ?? 0;
-      const status = current >= needed;
-      if (!status) isAvailable = false;
-
-      checks.push({
-        ingredientId: item.ingredientId,
-        name: item.ingredient.name,
-        needed,
-        current,
-        status,
-      });
-    }
-
-    return { available: isAvailable, checks };
-  }
-
+  /**
+   * Consume explicit ingredient quantities from the kitchen stock on order
+   * preparation. Quantities are computed by the Restaurant Management System
+   * from its local recipe BOMs (the ERP no longer stores recipes).
+   */
   async consumeRecipe(dto: {
     restaurantId: number;
     orderId: string;
-    orderItems: Array<{ menuItemId: number; quantity: number }>;
+    items: Array<{ ingredientId: number; quantity: number; unit?: string }>;
   }) {
-    const { restaurantId, orderId, orderItems } = dto;
+    const { restaurantId, orderId, items } = dto;
+
+    if (!items?.length) {
+      return { success: true, message: 'No ingredients to consume.', consumedItems: [] };
+    }
 
     // 1. Idempotency Check: check if order was already consumed in StockLedger
     const existingLedger = await this.prisma.stockLedger.findFirst({
@@ -432,125 +401,123 @@ export class IntegrationService {
       };
     }
 
+    const ingredientIds = items.map((i) => i.ingredientId);
+    const ingredients = await this.prisma.ingredient.findMany({
+      where: { id: { in: ingredientIds } },
+    });
+    const ingredientMap = new Map(ingredients.map((ing) => [ing.id, ing]));
+
     const consumptionLog: Array<{ ingredientId: number; name: string; quantity: number }> = [];
 
     // Run in a secure database transaction
     return this.prisma.$transaction(async (tx) => {
-      for (const item of orderItems) {
-        const recipe = await tx.recipe.findUnique({
-          where: { restaurantId_menuItemId: { restaurantId, menuItemId: item.menuItemId } },
-          include: { ingredients: { include: { ingredient: true } } },
+      for (const item of items) {
+        const ingredient = ingredientMap.get(item.ingredientId);
+        if (!ingredient) continue;
+
+        const totalQty = item.quantity;
+
+        // Deduct from Kitchen Inventory
+        const kitchenStock = await tx.kitchenInventory.findUnique({
+          where: {
+            restaurantId_ingredientId: {
+              restaurantId,
+              ingredientId: item.ingredientId,
+            },
+          },
         });
 
-        if (!recipe || !recipe.isActive) continue;
+        const beforeQty = kitchenStock?.availableQuantity ?? 0;
+        const afterQty = Math.max(0, beforeQty - totalQty);
+        const minStock = kitchenStock?.minimumStock ?? 5;
 
-        for (const reqIng of recipe.ingredients) {
-          // Calculate needed quantity taking wastage into account
-          const factor = 1 + (reqIng.wastagePct || 0) / 100;
-          const totalQty = reqIng.quantity * item.quantity * factor;
+        const newStatus: StockStatus =
+          afterQty <= 0
+            ? StockStatus.OUT_OF_STOCK
+            : afterQty <= minStock
+              ? StockStatus.LOW_STOCK
+              : StockStatus.HEALTHY;
 
-          // Deduct from Kitchen Inventory
-          const kitchenStock = await tx.kitchenInventory.findUnique({
-            where: {
-              restaurantId_ingredientId: {
-                restaurantId,
-                ingredientId: reqIng.ingredientId,
-              },
-            },
-          });
-
-          const beforeQty = kitchenStock?.availableQuantity ?? 0;
-          const afterQty = Math.max(0, beforeQty - totalQty);
-          const minStock = kitchenStock?.minimumStock ?? 5;
-
-          const newStatus: StockStatus =
-            afterQty <= 0
-              ? StockStatus.OUT_OF_STOCK
-              : afterQty <= minStock
-                ? StockStatus.LOW_STOCK
-                : StockStatus.HEALTHY;
-
-          if (kitchenStock) {
-            await tx.kitchenInventory.update({
-              where: { id: kitchenStock.id },
-              data: {
-                availableQuantity: afterQty,
-                status: newStatus,
-              },
-            });
-          } else {
-            await tx.kitchenInventory.create({
-              data: {
-                restaurantId,
-                ingredientId: reqIng.ingredientId,
-                availableQuantity: afterQty,
-                minimumStock: minStock,
-                status: newStatus,
-              },
-            });
-          }
-
-          // Log in stock ledger
-          await tx.stockLedger.create({
+        if (kitchenStock) {
+          await tx.kitchenInventory.update({
+            where: { id: kitchenStock.id },
             data: {
-              ingredientId: reqIng.ingredientId,
-              locationType: 'KITCHEN',
-              locationId: restaurantId,
-              refType: LedgerRefType.RECIPE_CONSUMPTION,
-              referenceId: orderId,
-              quantity: -totalQty,
-              beforeQuantity: beforeQty,
-              afterQuantity: afterQty,
-              unit: reqIng.ingredient.unit,
+              availableQuantity: afterQty,
+              status: newStatus,
+            },
+          });
+        } else {
+          await tx.kitchenInventory.create({
+            data: {
+              restaurantId,
+              ingredientId: item.ingredientId,
+              availableQuantity: afterQty,
+              minimumStock: minStock,
+              status: newStatus,
+            },
+          });
+        }
+
+        // Log in stock ledger
+        await tx.stockLedger.create({
+          data: {
+            ingredientId: item.ingredientId,
+            locationType: 'KITCHEN',
+            locationId: restaurantId,
+            refType: LedgerRefType.RECIPE_CONSUMPTION,
+            referenceId: orderId,
+            quantity: -totalQty,
+            beforeQuantity: beforeQty,
+            afterQuantity: afterQty,
+            unit: item.unit || ingredient.unit,
+          },
+        });
+
+        consumptionLog.push({
+          ingredientId: item.ingredientId,
+          name: ingredient.name,
+          quantity: totalQty,
+        });
+
+        // 2. Low Stock Automation Trigger: if kitchen inventory goes below safety threshold
+        if (newStatus === StockStatus.LOW_STOCK || newStatus === StockStatus.OUT_OF_STOCK) {
+          // Auto create a pending Kitchen Request (kitchen -> store) if one doesn't exist already
+          const existingPendingRequest = await tx.kitchenRequest.findFirst({
+            where: {
+              restaurantId,
+              status: KitchenRequestStatus.PENDING,
+              items: {
+                some: { ingredientId: item.ingredientId },
+              },
             },
           });
 
-          consumptionLog.push({
-            ingredientId: reqIng.ingredientId,
-            name: reqIng.ingredient.name,
-            quantity: totalQty,
-          });
-
-          // 2. Low Stock Automation Trigger: if kitchen inventory goes below safety threshold
-          if (newStatus === StockStatus.LOW_STOCK || newStatus === StockStatus.OUT_OF_STOCK) {
-            // Auto create a pending Kitchen Request (kitchen -> store) if one doesn't exist already
-            const existingPendingRequest = await tx.kitchenRequest.findFirst({
-              where: {
-                restaurantId,
-                status: KitchenRequestStatus.PENDING,
-                items: {
-                  some: { ingredientId: reqIng.ingredientId },
-                },
-              },
+          if (!existingPendingRequest) {
+            const requestNumber = `KR-AUTO-${Date.now().toString().slice(-6)}`;
+            // Let's get the first active Super Admin or Store Manager to set as requestedById
+            const systemUser = await tx.user.findFirst({
+              where: { isActive: true },
             });
 
-            if (!existingPendingRequest) {
-              const requestNumber = `KR-AUTO-${Date.now().toString().slice(-6)}`;
-              // Let's get the first active Super Admin or Store Manager to set as requestedById
-              const systemUser = await tx.user.findFirst({
-                where: { isActive: true },
-              });
-
-              if (systemUser) {
-                await tx.kitchenRequest.create({
-                  data: {
-                    requestNumber,
-                    restaurantId,
-                    status: KitchenRequestStatus.PENDING,
-                    requestSource: RequestSource.AUTO,
-                    requestedById: systemUser.id,
-                    notes: `Auto-generated: Kitchen stock for "${reqIng.ingredient.name}" fell below minimum (${minStock} ${reqIng.ingredient.unit})`,
-                    items: {
-                      create: [
-                        {
-                          ingredientId: reqIng.ingredientId,
-                          quantity: 50, // default refill batch quantity
-                        },
-                      ],
-                    },
+            if (systemUser) {
+              await tx.kitchenRequest.create({
+                data: {
+                  requestNumber,
+                  restaurantId,
+                  status: KitchenRequestStatus.PENDING,
+                  requestSource: RequestSource.AUTO,
+                  requestedById: systemUser.id,
+                  notes: `Auto-generated: Kitchen stock for "${ingredient.name}" fell below minimum (${minStock} ${ingredient.unit})`,
+                  items: {
+                    create: [
+                      {
+                        ingredientId: item.ingredientId,
+                        quantity: 50, // default refill batch quantity
+                      },
+                    ],
                   },
-                });
-              }
+                },
+              });
             }
           }
         }

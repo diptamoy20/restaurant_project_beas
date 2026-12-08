@@ -46,11 +46,11 @@ export function SettingsPage() {
             </div>
             <div className="flex justify-between text-sm">
               <span className="text-slate-500">Restaurant Backend</span>
-              <span className="font-semibold text-slate-900">http://localhost:4000</span>
+              <span className="font-mono text-xs font-semibold text-slate-900 bg-slate-100 px-2 py-0.5 rounded">4000</span>
             </div>
             <div className="flex justify-between text-sm">
               <span className="text-slate-500">Restaurant Admin</span>
-              <span className="font-semibold text-slate-900">http://localhost:5174</span>
+              <span className="font-mono text-xs font-semibold text-slate-900 bg-slate-100 px-2 py-0.5 rounded">5174</span>
             </div>
             <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3">
               <p className="text-xs text-amber-700">

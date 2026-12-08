@@ -27,7 +27,6 @@ import { ConsumptionPage } from './pages/restaurant/ConsumptionPage';
 import { WasteManagementPage } from './pages/restaurant/WasteManagementPage';
 import { ReportsPage as RestaurantReportsPage } from './pages/restaurant/ReportsPage';
 import { StoreRequestsPage } from './pages/restaurant/StoreRequestsPage';
-import { RecipesPage } from './pages/RecipesPage';
 import { UsersPage } from './pages/UsersPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { BrandsPage } from './pages/BrandsPage';
@@ -52,7 +51,6 @@ export default function App() {
           <Route path="/units" element={<UnitsPage />} />
           <Route path="/brands" element={<BrandsPage />} />
           <Route path="/taxes" element={<TaxesPage />} />
-          <Route path="/recipes" element={<RecipesPage />} />
           <Route path="/users" element={<UsersPage />} />
           <Route path="/settings" element={<SettingsPage />} />
 

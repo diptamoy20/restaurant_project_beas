@@ -470,23 +470,14 @@ export class OrdersService {
 
     if (status === ORDER_STATUS.PREPARING) {
       try {
-        const restaurantId = order?.restaurantId || 1;
-        const orderItems = (order?.items || []).map((item: any) => ({
-          menuItemId: item.menuItemId,
-          quantity: item.quantity,
-        }));
-        await this.inventoryIntegrationService.consumeRecipe(
-          restaurantId,
-          String(orderId),
-          orderItems,
-        );
-      } catch (err) {
-        console.error(
-          '[ERP Integration] Failed to consume recipe via ERP, falling back to local:',
-          (err as any)?.message,
-        );
         await this.inventoryService.consumeOrderRecipeIngredients(orderId);
+      } catch (err) {
+        console.error('[Inventory] Failed local recipe consumption:', (err as any)?.message);
       }
+      await this.inventoryService.syncOrderConsumptionToErp(
+        orderId,
+        this.inventoryIntegrationService,
+      );
     }
 
     const mapped = this.mapOrder(order);
