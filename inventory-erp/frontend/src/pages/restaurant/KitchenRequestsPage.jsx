@@ -10,6 +10,7 @@ import { SelectField } from '../../components/ui/SelectField';
 import { Loader } from '../../components/ui/Loader';
 import { ErrorState } from '../../components/ui/ErrorState';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { IngredientItemsCell } from '../../components/ui/IngredientItemsCell';
 
 export function KitchenRequestsPage() {
   const { slug } = useParams();
@@ -105,9 +106,7 @@ export function KitchenRequestsPage() {
     { key: 'requestedBy', header: 'Requested By', render: (row) => (
       <span className="text-slate-600">{row.requestedBy?.name || '—'}</span>
     )},
-    { key: 'items', header: 'Items', render: (row) => (
-      <span className="text-slate-600">{row.itemCount ?? row.items?.length ?? 0}</span>
-    )},
+    { key: 'items', header: 'Items', render: (row) => <IngredientItemsCell items={row.items} /> },
     { key: 'createdAt', header: 'Date', render: (row) => (
       <span className="text-xs text-slate-500">{new Date(row.createdAt).toLocaleDateString()}</span>
     )},

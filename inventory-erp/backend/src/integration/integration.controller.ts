@@ -37,6 +37,7 @@ export class IntegrationController {
       restaurantId: number;
       requestedById: number;
       notes?: string;
+      requestSource?: 'AUTO' | 'MANUAL';
       items: Array<{ ingredientId: number; quantity: number }>;
     },
   ) {
@@ -47,16 +48,6 @@ export class IntegrationController {
   @ApiOperation({ summary: 'List kitchen transfers for a restaurant' })
   getKitchenTransfers(@Query('restaurantId', ParseIntPipe) restaurantId: number) {
     return this.integrationService.getKitchenTransfers(restaurantId);
-  }
-
-  @Get('availability')
-  @ApiOperation({ summary: 'Check ingredient availability for a menu item portion' })
-  checkAvailability(
-    @Query('restaurantId', ParseIntPipe) restaurantId: number,
-    @Query('menuItemId', ParseIntPipe) menuItemId: number,
-    @Query('quantity', ParseIntPipe) quantity: number,
-  ) {
-    return this.integrationService.checkAvailability(restaurantId, menuItemId, quantity);
   }
 
   @Get('dashboard')
@@ -72,13 +63,16 @@ export class IntegrationController {
   }
 
   @Post('consume-recipe')
-  @ApiOperation({ summary: 'Deduct ingredients on order preparation (status PREPARING)' })
+  @ApiOperation({
+    summary:
+      'Deduct explicit ingredient quantities on order preparation (BOM computed by RMS)',
+  })
   consumeRecipe(
     @Body()
     dto: {
       restaurantId: number;
       orderId: string;
-      orderItems: Array<{ menuItemId: number; quantity: number }>;
+      items: Array<{ ingredientId: number; quantity: number; unit?: string }>;
     },
   ) {
     return this.integrationService.consumeRecipe(dto);

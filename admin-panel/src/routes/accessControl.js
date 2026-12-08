@@ -6,6 +6,7 @@ export const routeDefinitions = [
   { path: '/restaurants', label: 'Manage Restaurants', module: 'restaurants' },
   { path: '/categories', label: 'Categories', module: 'categories' },
   { path: '/menu', label: 'Manage Menu', module: 'menu' },
+  { path: '/recipes', label: 'Recipes (BOM)', module: 'recipes' },
   { path: '/kitchen', label: 'Kitchen', module: 'kitchen' },
   { path: '/coupons', label: 'Coupons', module: 'coupons' },
   // { path: '/customers', label: 'Customers', module: 'customers' },

@@ -10,6 +10,7 @@ export function KitchenSubNav() {
     { path: `${base}/requests`, label: 'Kitchen Requests' },
     { path: `${base}/consumption`, label: 'Consumption History' },
     { path: `${base}/display`, label: 'Kitchen Display' },
+    { path: `${base}/plan-menu`, label: 'Plan Menu' },
   ];
 
   return (

@@ -31,10 +31,10 @@ export function Sidebar() {
 
   return (
     <aside
-      className={`fixed inset-y-0 left-0 z-40 w-72 transform border-r border-white/10 bg-slate-950 px-5 py-6 text-white transition lg:static lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
+      className={`fixed inset-y-0 left-0 z-40 w-72 transform border-r border-white/10 bg-slate-950 px-5 py-6 text-white transition lg:static lg:translate-x-0 dark:border-slate-800 dark:bg-slate-900 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
     >
       <div className="rounded-[28px] bg-white/6 p-4">
-        <div className="inline-flex h-30 w-full items-center justify-center rounded-2xl 0 p-2 shadow-lg shadow-emerald-950/35">
+        <div className="inline-flex h-30 w-full items-center justify-center rounded-2xl p-2 shadow-lg shadow-emerald-950/35">
           <img src={projectLogo} alt="Restaurant logo" className="h-full w-full object-contain" />
         </div>
         <h1 className="mt-2 text-2xl font-semibold">

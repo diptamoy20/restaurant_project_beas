@@ -76,7 +76,7 @@ export function LoginPage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-[radial-gradient(circle_at_top_left,_rgba(251,191,36,0.24),_transparent_28%),linear-gradient(135deg,#0f172a,#1e293b_55%,#334155)] px-4 py-10">
-      <div className="grid w-full max-w-5xl gap-6 overflow-hidden rounded-[36px] bg-white shadow-[0_30px_100px_rgba(15,23,42,0.35)] lg:grid-cols-[1.1fr_0.9fr]">
+      <div className="grid w-full max-w-5xl gap-6 overflow-hidden rounded-[36px] bg-white shadow-[0_30px_100px_rgba(15,23,42,0.35)] dark:bg-slate-900 lg:grid-cols-[1.1fr_0.9fr]">
         <div className="hidden bg-slate-950 p-10 text-white lg:flex flex-col items-center justify-center">
           {/* <p className="text-xs font-semibold uppercase tracking-[0.3em] text-amber-300">Restaurant OS</p> */}
           <span className="brand-mark" aria-hidden="true">
@@ -88,11 +88,11 @@ export function LoginPage() {
         </div>
 
         <div className="p-6 sm:p-10">
-          <p className="text-xs font-semibold uppercase tracking-[0.3em] text-slate-400">
+          <p className="text-xs font-semibold uppercase tracking-[0.3em] text-slate-400 dark:text-slate-500">
             Admin Login
           </p>
-          <h2 className="mt-3 text-3xl font-semibold text-slate-950">Welcome back</h2>
-          <p className="mt-2 text-sm text-slate-500">
+          <h2 className="mt-3 text-3xl font-semibold text-slate-950 dark:text-white">Welcome back</h2>
+          <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
             Use your credentials. Role is detected automatically from your account.
           </p>
 

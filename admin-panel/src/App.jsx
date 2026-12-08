@@ -10,6 +10,7 @@ import { DeliveryDashboardPage } from './pages/DeliveryDashboardPage';
 import { DeliveryOrdersPage } from './pages/DeliveryOrdersPage';
 import { LoginPage } from './pages/LoginPage';
 import { MenuPage } from './pages/MenuPage';
+import { RecipesPage } from './pages/RecipesPage';
 import { RestaurantsPage } from './pages/RestaurantsPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { OrdersPage } from './pages/OrdersPage';
@@ -25,6 +26,7 @@ import { KitchenInventoryPage } from './pages/kitchen/KitchenInventoryPage';
 import { KitchenRequestsPage } from './pages/kitchen/KitchenRequestsPage';
 import { ConsumptionHistoryPage } from './pages/kitchen/ConsumptionHistoryPage';
 import { KitchenDisplayPage } from './pages/kitchen/KitchenDisplayPage';
+import { KitchenPrepPlanPage } from './pages/kitchen/KitchenPrepPlanPage';
 
 function DashboardRoute() {
   const user = useSelector((state) => state.auth.user);
@@ -69,6 +71,10 @@ export default function App() {
             <Route element={<MenuPage />} path="/menu" />
           </Route>
 
+          <Route element={<ProtectedRoute module="recipes" />}>
+            <Route element={<RecipesPage />} path="/recipes" />
+          </Route>
+
           <Route element={<ProtectedRoute module="kitchen" />}>
             <Route element={<KitchenWorkspacePage />} path="/kitchen" />
             <Route element={<KitchenLayout />}>
@@ -77,6 +83,7 @@ export default function App() {
               <Route element={<KitchenRequestsPage />} path="/restaurants/:restaurantSlug/kitchen/requests" />
               <Route element={<ConsumptionHistoryPage />} path="/restaurants/:restaurantSlug/kitchen/consumption" />
               <Route element={<KitchenDisplayPage />} path="/restaurants/:restaurantSlug/kitchen/display" />
+              <Route element={<KitchenPrepPlanPage />} path="/restaurants/:restaurantSlug/kitchen/plan-menu" />
             </Route>
           </Route>
 

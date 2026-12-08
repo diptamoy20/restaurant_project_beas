@@ -1,23 +1,29 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
+  Put,
   Query,
   Req,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { InventoryType } from '@prisma/client';
+import { InventoryType, PrepPlanStatus } from '@prisma/client';
 
 import { KitchenDisplayOrderDto } from '../orders/dto/kitchen-display.dto';
 import { OrdersService } from '../orders/orders.service';
+import { CreateInventoryIngredientDto } from './dto/create-inventory-ingredient.dto';
 import { CreateInventoryItemDto } from './dto/create-inventory-item.dto';
 import { CreateKitchenTransferDto } from './dto/create-kitchen-transfer.dto';
+import { CreatePrepPlanDto, PrepPlanItemDto, UpdatePrepPlanDto } from './dto/create-prep-plan.dto';
 import { CreateRecipeDto } from './dto/create-recipe.dto';
 import { CreateRequisitionDto } from './dto/create-requisition.dto';
+import { UpdatePrepPlanInventorySettingDto } from './dto/update-prep-plan-inventory-setting.dto';
 import { InventoryIntegrationService } from './inventory-integration.service';
 import { InventoryService } from './inventory.service';
 import { ApiStandardErrorResponses } from '../../common/decorators/api-standard-error-responses.decorator';
@@ -154,6 +160,61 @@ export class InventoryController {
     );
   }
 
+  @Get('ingredients')
+  @ApiOperation({ summary: 'List restaurant ingredient catalog (for recipe BOM configuration)' })
+  listIngredientCatalog(@Query('restaurantId') restaurantId?: number) {
+    return this.inventoryService.listIngredientCatalog(
+      restaurantId ? Number(restaurantId) : undefined,
+    );
+  }
+
+  @Get('ingredients/categories')
+  @ApiOperation({ summary: 'List restaurant ingredient categories' })
+  listIngredientCategories(@Query('restaurantId') restaurantId?: number) {
+    return this.inventoryService.listIngredientCategories(
+      restaurantId ? Number(restaurantId) : undefined,
+    );
+  }
+
+  @Post('ingredients')
+  @HttpCode(201)
+  @ApiOperation({ summary: 'Create an ingredient in the restaurant inventory catalog' })
+  createInventoryIngredient(
+    @Body() dto: CreateInventoryIngredientDto,
+    @Query('restaurantId') restaurantId?: number,
+  ) {
+    return this.inventoryService.createInventoryIngredient(
+      restaurantId ? Number(restaurantId) : undefined,
+      dto,
+    );
+  }
+
+  @Put('ingredients/:id')
+  @ApiOperation({ summary: 'Update an ingredient in the restaurant inventory catalog' })
+  updateInventoryIngredient(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CreateInventoryIngredientDto,
+    @Query('restaurantId') restaurantId?: number,
+  ) {
+    return this.inventoryService.updateInventoryIngredient(
+      restaurantId ? Number(restaurantId) : undefined,
+      id,
+      dto,
+    );
+  }
+
+  @Delete('ingredients/:id')
+  @ApiOperation({ summary: 'Delete an ingredient from the restaurant inventory catalog' })
+  deleteInventoryIngredient(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('restaurantId') restaurantId?: number,
+  ) {
+    return this.inventoryService.deleteInventoryIngredient(
+      restaurantId ? Number(restaurantId) : undefined,
+      id,
+    );
+  }
+
   @Get('transfers')
   @ApiOperation({ summary: 'List Kitchen Requests (from ERP — the single source of truth)' })
   async listKitchenTransfers(@Query('restaurantId') restaurantId?: number) {
@@ -250,6 +311,151 @@ export class InventoryController {
   seedSampleInventoryData(@Query('restaurantId') restaurantId?: number) {
     return this.inventoryService.seedSampleInventoryData(
       restaurantId ? Number(restaurantId) : undefined,
+    );
+  }
+
+  @Get('prep-plans')
+  @ApiOperation({ summary: 'List kitchen preparation plans for a restaurant' })
+  listPrepPlans(@Query('restaurantId') restaurantId?: number) {
+    return this.inventoryService.listPrepPlans(restaurantId ? Number(restaurantId) : undefined);
+  }
+
+  @Post('prep-plans')
+  @HttpCode(201)
+  @ApiOperation({ summary: 'Create a kitchen preparation plan' })
+  createPrepPlan(
+    @Body() dto: CreatePrepPlanDto,
+    @Req() req: { user: AuthenticatedUser },
+    @Query('restaurantId') restaurantId?: number,
+  ) {
+    return this.inventoryService.createPrepPlan(
+      restaurantId ? Number(restaurantId) : undefined,
+      req.user.id,
+      dto,
+      this.integrationService,
+    );
+  }
+
+  @Get('prep-plans/availability')
+  @ApiOperation({ summary: 'Check ingredient availability for a saved preparation plan' })
+  async checkPrepPlanAvailability(
+    @Query('restaurantId') restaurantId?: number,
+    @Query('planId') planId?: number,
+  ) {
+    if (planId) {
+      const plan = await this.inventoryService.getPrepPlan(Number(planId));
+      const items = plan.items.map((i) => ({
+        menuItemId: i.menuItemId,
+        plannedQuantity: i.plannedQuantity,
+      }));
+      return this.inventoryService.checkPrepPlanAvailability(
+        restaurantId ? Number(restaurantId) : undefined,
+        items,
+        this.integrationService,
+        plan.totalDays,
+      );
+    }
+    return {
+      summary: { itemsChecked: 0, available: 0, insufficient: 0, noRecipe: 0 },
+      items: [],
+      ingredients: [],
+    };
+  }
+
+  @Post('prep-plans/availability')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Check ingredient availability for a draft menu selection (pre-save)' })
+  checkDraftPrepPlanAvailability(
+    @Body() dto: { items: PrepPlanItemDto[]; days?: number },
+    @Query('restaurantId') restaurantId?: number,
+  ) {
+    const items = (dto.items ?? []).map((i) => ({
+      menuItemId: i.menuItemId,
+      plannedQuantity: i.plannedQuantity ?? 1,
+    }));
+    return this.inventoryService.checkPrepPlanAvailability(
+      restaurantId ? Number(restaurantId) : undefined,
+      items,
+      this.integrationService,
+      dto.days ?? 1,
+    );
+  }
+
+  @Get('prep-plans/auto-request-setting')
+  @ApiOperation({ summary: 'Get the daily auto-requisition setting for a restaurant' })
+  getPrepPlanInventorySetting(@Query('restaurantId') restaurantId?: number) {
+    return this.inventoryService.getPrepPlanInventorySetting(
+      restaurantId ? Number(restaurantId) : undefined,
+    );
+  }
+
+  @Put('prep-plans/auto-request-setting')
+  @ApiOperation({ summary: 'Create/update the daily auto-requisition setting' })
+  updatePrepPlanInventorySetting(
+    @Body() dto: UpdatePrepPlanInventorySettingDto,
+    @Query('restaurantId') restaurantId?: number,
+  ) {
+    return this.inventoryService.updatePrepPlanInventorySetting(
+      restaurantId ? Number(restaurantId) : undefined,
+      dto,
+    );
+  }
+
+  @Post('prep-plans/auto-request/run-now')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Manually run the daily kitchen shortfall check now' })
+  runPrepPlanRequisitionCheck(@Query('restaurantId') restaurantId?: number) {
+    return this.inventoryService.runPrepPlanRequisitionCheck(
+      restaurantId ? Number(restaurantId) : undefined,
+      this.integrationService,
+      { manual: true },
+    );
+  }
+
+  @Get('prep-plans/:id')
+  @ApiOperation({ summary: 'Get a single kitchen preparation plan' })
+  getPrepPlan(@Param('id', ParseIntPipe) id: number) {
+    return this.inventoryService.getPrepPlan(id);
+  }
+
+  @Put('prep-plans/:id')
+  @ApiOperation({ summary: 'Update a kitchen preparation plan' })
+  updatePrepPlan(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdatePrepPlanDto,
+    @Req() req: { user: AuthenticatedUser },
+  ) {
+    return this.inventoryService.updatePrepPlan(id, req.user.id, dto, this.integrationService);
+  }
+
+  @Patch('prep-plans/:id/status')
+  @ApiOperation({ summary: 'Update preparation plan status' })
+  updatePrepPlanStatus(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { status: PrepPlanStatus },
+    @Req() req: { user: AuthenticatedUser },
+  ) {
+    return this.inventoryService.updatePrepPlanStatus(
+      id,
+      body.status,
+      req.user.id,
+      this.integrationService,
+    );
+  }
+
+  @Delete('prep-plans/:id')
+  @ApiOperation({ summary: 'Delete a kitchen preparation plan' })
+  deletePrepPlan(@Param('id', ParseIntPipe) id: number) {
+    return this.inventoryService.deletePrepPlan(id);
+  }
+
+  @Post('kitchen/mirror')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Mirror ERP kitchen stock + transfers into local restaurant_db tables' })
+  mirrorKitchen(@Query('restaurantId') restaurantId?: number) {
+    return this.inventoryService.mirrorKitchenFromErp(
+      restaurantId ? Number(restaurantId) : undefined,
+      this.integrationService,
     );
   }
 }

@@ -17,6 +17,11 @@ if (!faviconLink.parentNode) {
   document.head.appendChild(faviconLink);
 }
 
+try {
+  const savedTheme = localStorage.getItem('admin-theme');
+  if (savedTheme === 'dark') document.documentElement.classList.add('dark');
+} catch {}
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <Provider store={store}>

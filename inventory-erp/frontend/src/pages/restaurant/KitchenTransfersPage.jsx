@@ -10,6 +10,7 @@ import { SelectField } from '../../components/ui/SelectField';
 import { Loader } from '../../components/ui/Loader';
 import { ErrorState } from '../../components/ui/ErrorState';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { IngredientItemsCell } from '../../components/ui/IngredientItemsCell';
 
 export function KitchenTransfersPage() {
   const { slug } = useParams();
@@ -106,9 +107,7 @@ export function KitchenTransfersPage() {
       <span className="text-xs font-mono text-slate-500">{requestNumberFromNotes(row.notes)}</span>
     )},
     { key: 'status', header: 'Status', render: (row) => <StatusBadge status={row.status} /> },
-    { key: 'items', header: 'Items', render: (row) => (
-      <span className="text-slate-600">{row.itemCount ?? row.items?.length ?? 0}</span>
-    )},
+    { key: 'items', header: 'Items', render: (row) => <IngredientItemsCell items={row.items} /> },
     { key: 'notes', header: 'Notes', render: (row) => (
       <span className="text-xs text-slate-500">{row.notes || '—'}</span>
     )},

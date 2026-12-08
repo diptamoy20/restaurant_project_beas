@@ -777,25 +777,8 @@ export class ReportingService {
       },
     });
 
-    // Create a mock active recipe for Biryani (menu item ID 1 as placeholder)
-    await this.prisma.recipe.upsert({
-      where: { restaurantId_menuItemId: { restaurantId: 1, menuItemId: 1 } },
-      update: {},
-      create: {
-        restaurantId: 1,
-        categoryId: null,
-        menuItemId: 1,
-        menuItemName: 'Hyderabadi Chicken Biryani',
-        yieldQuantity: 1,
-        ingredients: {
-          create: [
-            { ingredientId: rice.id, quantity: 0.25, unit: 'KG', wastagePct: 2 },
-            { ingredientId: chicken.id, quantity: 0.3, unit: 'KG', wastagePct: 5 },
-            { ingredientId: spice.id, quantity: 30, unit: 'GM', wastagePct: 0 },
-          ],
-        },
-      },
-    });
+    // Recipe BOMs are no longer stored in the ERP; they live in the Restaurant
+    // Management System (restaurant_db.recipes) and are pushed on consumption.
 
     // Seed a default warehouse
     const warehouse = await this.prisma.warehouse.upsert({

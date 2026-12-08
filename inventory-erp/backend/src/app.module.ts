@@ -6,7 +6,6 @@ import { IntegrationModule } from './integration/integration.module';
 import { MasterModule } from './master/master.module';
 import { OperationsModule } from './operations/operations.module';
 import { PrismaModule } from './prisma/prisma.module';
-import { RecipeModule } from './recipe/recipe.module';
 import { ReportingModule } from './reporting/reporting.module';
 import { StockMovementModule } from './stock-movement/stock-movement.module';
 import { SupplierModule } from './supplier/supplier.module';
@@ -27,7 +26,6 @@ import { WarehouseModule } from './warehouse/warehouse.module';
     WarehouseModule,
     OperationsModule,
     ReportingModule,
-    RecipeModule,
     StockMovementModule,
   ],
 })

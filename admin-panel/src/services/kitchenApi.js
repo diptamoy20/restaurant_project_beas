@@ -10,6 +10,7 @@ export const kitchenApi = createApi({
     'KitchenTransfers',
     'ConsumptionHistory',
     'InventoryLedger',
+    'PrepPlans',
   ],
   endpoints: (builder) => ({
     getInventoryDashboard: builder.query({
@@ -80,6 +81,89 @@ export const kitchenApi = createApi({
         restaurantId ? `/inventory/kitchen-display?restaurantId=${restaurantId}` : '/inventory/kitchen-display',
       providesTags: ['KitchenDashboard'],
     }),
+
+    getPrepPlans: builder.query({
+      query: (restaurantId) =>
+        restaurantId ? `/inventory/prep-plans?restaurantId=${restaurantId}` : '/inventory/prep-plans',
+      providesTags: ['PrepPlans'],
+    }),
+
+    getPrepPlan: builder.query({
+      query: (planId) => `/inventory/prep-plans/${planId}`,
+      providesTags: (_result, _error, planId) => [{ type: 'PrepPlans', id: planId }],
+    }),
+
+    createPrepPlan: builder.mutation({
+      query: ({ restaurantId, body }) => ({
+        url: `/inventory/prep-plans${restaurantId ? `?restaurantId=${restaurantId}` : ''}`,
+        method: 'POST',
+        body,
+      }),
+      invalidatesTags: ['PrepPlans', 'KitchenTransfers'],
+    }),
+
+    updatePrepPlan: builder.mutation({
+      query: ({ planId, body }) => ({
+        url: `/inventory/prep-plans/${planId}`,
+        method: 'PUT',
+        body,
+      }),
+      invalidatesTags: ['PrepPlans', 'KitchenTransfers'],
+    }),
+
+    updatePrepPlanStatus: builder.mutation({
+      query: ({ planId, status }) => ({
+        url: `/inventory/prep-plans/${planId}/status`,
+        method: 'PATCH',
+        body: { status },
+      }),
+      invalidatesTags: ['PrepPlans', 'KitchenTransfers'],
+    }),
+
+    deletePrepPlan: builder.mutation({
+      query: (planId) => ({
+        url: `/inventory/prep-plans/${planId}`,
+        method: 'DELETE',
+      }),
+      invalidatesTags: ['PrepPlans'],
+    }),
+
+    checkPrepPlanAvailability: builder.mutation({
+      query: ({ restaurantId, items, days }) => ({
+        url: `/inventory/prep-plans/availability${restaurantId ? `?restaurantId=${restaurantId}` : ''}`,
+        method: 'POST',
+        body: { items, days },
+      }),
+    }),
+
+    getPrepPlanInventorySetting: builder.query({
+      query: (restaurantId) =>
+        restaurantId
+          ? `/inventory/prep-plans/auto-request-setting?restaurantId=${restaurantId}`
+          : '/inventory/prep-plans/auto-request-setting',
+      providesTags: ['PrepPlans'],
+    }),
+
+    updatePrepPlanInventorySetting: builder.mutation({
+      query: ({ restaurantId, body }) => ({
+        url: `/inventory/prep-plans/auto-request-setting${
+          restaurantId ? `?restaurantId=${restaurantId}` : ''
+        }`,
+        method: 'PUT',
+        body,
+      }),
+      invalidatesTags: ['PrepPlans'],
+    }),
+
+    runPrepPlanAutoRequestCheck: builder.mutation({
+      query: (restaurantId) => ({
+        url: `/inventory/prep-plans/auto-request/run-now${
+          restaurantId ? `?restaurantId=${restaurantId}` : ''
+        }`,
+        method: 'POST',
+      }),
+      invalidatesTags: ['PrepPlans'],
+    }),
   }),
 });
 
@@ -92,4 +176,14 @@ export const {
   useGetConsumptionHistoryQuery,
   useGetTransactionLedgerQuery,
   useGetKitchenDisplayOrdersQuery,
+  useGetPrepPlansQuery,
+  useGetPrepPlanQuery,
+  useCreatePrepPlanMutation,
+  useUpdatePrepPlanMutation,
+  useUpdatePrepPlanStatusMutation,
+  useDeletePrepPlanMutation,
+  useCheckPrepPlanAvailabilityMutation,
+  useGetPrepPlanInventorySettingQuery,
+  useUpdatePrepPlanInventorySettingMutation,
+  useRunPrepPlanAutoRequestCheckMutation,
 } = kitchenApi;
