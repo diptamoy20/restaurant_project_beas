@@ -427,22 +427,8 @@ export class InventoryService {
    * Local ingredient catalog used for recipe (BOM) configuration in the admin panel.
    * The restaurant_db `inventory_items` table is the single source of truth.
    */
-  private async getLocalIngredientCategories(restaurantId: number) {
-    const rows = await this.prisma.inventoryItem.findMany({
-      where: { restaurantId },
-      select: { category: true },
-      distinct: ['category'],
-      orderBy: { category: 'asc' },
-    });
-    return rows
-      .filter((r) => r.category && r.category.trim() !== '')
-      .map((r, idx) => ({ id: idx + 1, name: r.category }));
-  }
-
   async listIngredientCatalog(restaurantIdParam?: number) {
     const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
-    const categories = await this.getLocalIngredientCategories(restaurantId);
-    const categoryNameToId = new Map(categories.map((c) => [c.name, c.id]));
     const items = await this.prisma.inventoryItem.findMany({
       where: { restaurantId, isActive: true },
       orderBy: { name: 'asc' },
@@ -454,17 +440,8 @@ export class InventoryService {
       sku: item.sku ?? '',
       unit: item.unit,
       category: item.category,
-      categoryId: categoryNameToId.get(item.category) ?? 0,
       isActive: item.isActive,
     }));
-  }
-
-  /**
-   * Local ingredient categories (used in the ingredient editor)
-   */
-  async listIngredientCategories(restaurantIdParam?: number) {
-    const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
-    return this.getLocalIngredientCategories(restaurantId);
   }
 
   /**
@@ -473,16 +450,15 @@ export class InventoryService {
   async createInventoryIngredient(
     restaurantIdParam: number | undefined,
     dto: CreateInventoryIngredientDto,
+    categoryName: string,
   ) {
     const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
-    const categories = await this.getLocalIngredientCategories(restaurantId);
-    const category = categories.find((c) => c.id === dto.categoryId);
     return this.prisma.inventoryItem.create({
       data: {
         restaurantId,
         name: dto.name,
         sku: dto.sku,
-        category: category?.name ?? 'General',
+        category: categoryName,
         unit: dto.unit,
         isActive: dto.isActive ?? true,
       },
@@ -493,20 +469,19 @@ export class InventoryService {
     restaurantIdParam: number | undefined,
     id: number,
     dto: CreateInventoryIngredientDto,
+    categoryName: string,
   ) {
     const restaurantId = await this.getEffectiveRestaurantId(restaurantIdParam);
     const existing = await this.prisma.inventoryItem.findUnique({ where: { id } });
     if (!existing || existing.restaurantId !== restaurantId) {
       throw new NotFoundException('Ingredient not found');
     }
-    const categories = await this.getLocalIngredientCategories(restaurantId);
-    const category = categories.find((c) => c.id === dto.categoryId);
     return this.prisma.inventoryItem.update({
       where: { id },
       data: {
         name: dto.name,
         sku: dto.sku,
-        category: category?.name ?? existing.category,
+        category: categoryName,
         unit: dto.unit,
         isActive: dto.isActive ?? true,
       },

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -170,36 +171,47 @@ export class InventoryController {
 
   @Get('ingredients/categories')
   @ApiOperation({ summary: 'List restaurant ingredient categories' })
-  listIngredientCategories(@Query('restaurantId') restaurantId?: number) {
-    return this.inventoryService.listIngredientCategories(
-      restaurantId ? Number(restaurantId) : undefined,
-    );
+  listIngredientCategories() {
+    return this.integrationService.getIngredientCategories();
+  }
+
+  private async resolveMasterIngredientCategoryName(categoryId: number): Promise<string> {
+    const categories = await this.integrationService.getIngredientCategories();
+    const category = categories.find((item) => Number(item.id) === categoryId);
+    if (!category) {
+      throw new BadRequestException('Selected category was not found in Inventory Management.');
+    }
+    return category.name;
   }
 
   @Post('ingredients')
   @HttpCode(201)
   @ApiOperation({ summary: 'Create an ingredient in the restaurant inventory catalog' })
-  createInventoryIngredient(
+  async createInventoryIngredient(
     @Body() dto: CreateInventoryIngredientDto,
     @Query('restaurantId') restaurantId?: number,
   ) {
+    const categoryName = await this.resolveMasterIngredientCategoryName(dto.categoryId);
     return this.inventoryService.createInventoryIngredient(
       restaurantId ? Number(restaurantId) : undefined,
       dto,
+      categoryName,
     );
   }
 
   @Put('ingredients/:id')
   @ApiOperation({ summary: 'Update an ingredient in the restaurant inventory catalog' })
-  updateInventoryIngredient(
+  async updateInventoryIngredient(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: CreateInventoryIngredientDto,
     @Query('restaurantId') restaurantId?: number,
   ) {
+    const categoryName = await this.resolveMasterIngredientCategoryName(dto.categoryId);
     return this.inventoryService.updateInventoryIngredient(
       restaurantId ? Number(restaurantId) : undefined,
       id,
       dto,
+      categoryName,
     );
   }
 

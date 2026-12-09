@@ -121,7 +121,7 @@ export class InventoryIntegrationService {
     return this.erpFetch('/master/ingredients');
   }
 
-  async getIngredientCategories() {
+  async getIngredientCategories(): Promise<Array<{ id: number; name: string }>> {
     return this.erpFetch('/master/categories');
   }
 

@@ -9,6 +9,8 @@ export const inventoryApi = createApi({
     'StoreInventory',
     'KitchenInventory',
     'Recipes',
+    'Ingredients',
+    'IngredientCategories',
     'KitchenTransfers',
     'ConsumptionHistory',
     'InventoryLedger',
@@ -77,10 +79,7 @@ export const inventoryApi = createApi({
     }),
 
     getIngredientCategories: builder.query({
-      query: (restaurantId) =>
-        restaurantId
-          ? `/inventory/ingredients/categories?restaurantId=${restaurantId}`
-          : '/inventory/ingredients/categories',
+      query: () => '/inventory/ingredients/categories',
       providesTags: ['IngredientCategories'],
     }),
 

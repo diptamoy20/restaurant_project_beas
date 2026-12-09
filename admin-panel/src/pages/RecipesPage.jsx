@@ -54,9 +54,11 @@ export function RecipesPage() {
     selectedRestaurantId,
     { skip: !selectedRestaurantId },
   );
-  const { data: ingredientCategories = [] } = useGetIngredientCategoriesQuery(selectedRestaurantId, {
-    skip: !selectedRestaurantId,
-  });
+  const {
+    data: ingredientCategories = [],
+    isLoading: ingredientCategoriesLoading,
+    error: ingredientCategoriesError,
+  } = useGetIngredientCategoriesQuery();
   const [saveRecipe, { isLoading: isSavingRecipe }] = useCreateOrUpdateRecipeMutation();
   const [createIngredient, { isLoading: isCreatingIngredient }] = useCreateIngredientMutation();
   const [updateIngredient, { isLoading: isUpdatingIngredient }] = useUpdateIngredientMutation();
@@ -148,12 +150,13 @@ export function RecipesPage() {
   const openIngredientEditor = (ingredient = null) => {
     setEditingIngredient(ingredient);
     setIngredientError('');
+    const category = ingredientCategories.find((item) => item.name === ingredient?.category);
     setIngredientForm(
       ingredient
         ? {
             sku: ingredient.sku || '',
             name: ingredient.name || '',
-            categoryId: ingredient.categoryId ? String(ingredient.categoryId) : '',
+            categoryId: category ? String(category.id) : '',
             unit: ingredient.unit || 'KG',
             minimumStock: ingredient.minimumStock ?? 0,
             maximumStock: ingredient.maximumStock ?? 100,
@@ -218,11 +221,6 @@ export function RecipesPage() {
     setRestaurantSearch(restaurant.name);
   };
 
-  const ingredientCategoryMap = useMemo(
-    () => new Map(ingredientCategories.map((c) => [c.id, c.name])),
-    [ingredientCategories],
-  );
-
   const tabs = [
     { key: 'recipes', label: 'Recipes (BOM)' },
     { key: 'ingredients', label: 'Ingredients' },
@@ -282,7 +280,7 @@ export function RecipesPage() {
                   {
                     key: 'category',
                     header: 'Category',
-                    render: (row) => ingredientCategoryMap.get(row.categoryId) || row.category || '-',
+                    render: (row) => row.category || '-',
                   },
                   { key: 'unit', header: 'Unit' },
                   {
@@ -570,6 +568,18 @@ export function RecipesPage() {
               value={ingredientForm.sku}
             />
             <SelectField
+              disabled={
+                ingredientCategoriesLoading ||
+                Boolean(ingredientCategoriesError) ||
+                ingredientCategories.length === 0
+              }
+              error={
+                ingredientCategoriesError
+                  ? 'Could not load categories from Inventory Management.'
+                  : !ingredientCategoriesLoading && ingredientCategories.length === 0
+                    ? 'No categories found in Inventory Management.'
+                    : undefined
+              }
               label="Category"
               onChange={(e) => setIngredientField('categoryId', e.target.value)}
               options={[
