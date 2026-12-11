@@ -38,21 +38,21 @@ const services = [
     name: 'web-app',
     cwd: path.join(rootDir, 'web-app'),
     command: npmCommand,
-    args: ['run', 'dev', '--', '--host', '0.0.0.0', '--port', frontendPort],
+    args: ['run', 'dev', '--', '--host', '0.0.0.0', '--port', frontendPort, '--strictPort'],
     env: process.env,
   },
   {
     name: 'admin-panel',
     cwd: path.join(rootDir, 'admin-panel'),
     command: npmCommand,
-    args: ['run', 'dev', '--', '--host', '0.0.0.0', '--port', adminPanelPort],
+    args: ['run', 'dev', '--', '--host', '0.0.0.0', '--port', adminPanelPort, '--strictPort'],
     env: process.env,
   },
   {
     name: 'qr-ordering-frontend',
     cwd: path.join(rootDir, 'qr-ordering-frontend'),
     command: npmCommand,
-    args: ['run', 'dev', '--', '--host', '0.0.0.0', '--port', qrOrderingPort],
+    args: ['run', 'dev', '--', '--host', '0.0.0.0', '--port', qrOrderingPort, '--strictPort'],
     env: process.env,
   },
   {
@@ -69,7 +69,7 @@ const services = [
     name: 'inventory-erp/frontend',
     cwd: path.join(rootDir, 'inventory-erp', 'frontend'),
     command: npmCommand,
-    args: ['run', 'dev', '--', '--host', '0.0.0.0', '--port', inventoryFrontendPort],
+    args: ['run', 'dev', '--', '--host', '0.0.0.0', '--port', inventoryFrontendPort, '--strictPort'],
     env: process.env,
   },
 ];
