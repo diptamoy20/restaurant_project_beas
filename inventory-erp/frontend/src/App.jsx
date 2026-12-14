@@ -85,7 +85,6 @@ export default function App() {
           </Route>
         </Route>
       </Route>
-
       <Route path="*" element={<Navigate replace to="/" />} />
     </Routes>
   );
